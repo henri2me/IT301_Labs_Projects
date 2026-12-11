@@ -35,11 +35,12 @@
 
 <body>
   <h1 id="assignment">Assignment Tracker</h1>
-  <p>Preview only. Assignment buttons and filters will work in part 3.</p>
+
+  <button type="button" id="logout">Log out</button>
 
   <section>
     <h2>Summary</h2>
-    <p>Total: 1 | Pending: 1 | Completed: 0</p>
+    <p id="summary">Assignments shown: 0</p>
   </section>
 
   <section>
@@ -113,14 +114,7 @@
   </section>
 
   <section>
-    <div id="assignment-list">
-      <h3 id="title_value">Assignment: Lab 6 Execution Steps 1-2</h3>
-      <p id="course_value">Course: IT333</p>
-      <p id="dueDate_value">Due: November 30, 2026</p>
-      <p id="priority_value">Priority: High</p>
-      <p id="status_value">Status: In progress</p>
-      <p id="notes_value">Notes: Complete the first two steps</p>
-    </div>
+    <div id="assignment-list"></div>
   </section>
   <p>
     Made by Matthew Henriques
@@ -141,13 +135,27 @@
     firebase.initializeApp(firebaseConfig);
 
     const db = firebase.firestore();
-    
-    const title = document.getElementById('title_value');
-    const course = document.getElementById('course_value');
-    const dueDate = document.getElementById('dueDate_value');
-    const priority = document.getElementById('priority_value');
-    const status = document.getElementById('status_value');
-    const notes = document.getElementById('notes_value');
+
+    const auth = firebase.auth();
+    let currentUser = null;
+    let editingId = null;
+
+    auth.onAuthStateChanged(function (user) {
+      if (user) {
+        currentUser = user;
+        search_button.click();
+      } else {
+        currentUser = null;
+        window.location.href = "loginforproject.html";
+      }
+    })
+
+    const title = document.getElementById('title');
+    const course = document.getElementById('course');
+    const dueDate = document.getElementById('due-date');
+    const priority = document.getElementById('priority');
+    const status = document.getElementById('status');
+    const notes = document.getElementById('notes');
 
 
     //fields for search and filter
@@ -171,40 +179,140 @@
 
     //buttons
     const save_button = document.getElementById('save-button');
+
+    save_button.addEventListener('click', async function () {
+      const form = document.getElementById('assignment-form');
+
+      if (currentUser === null || !form.reportValidity()) {
+        return;
+      }
+
+      try {
+        const assignment_data = {
+          userId: currentUser.uid,
+          title: title.value,
+          course: course.value,
+          dueDate: dueDate.value,
+          priority: priority.value,
+          status: status.value,
+          notes: notes.value
+        };
+
+        if (editingId === null) {
+          await db.collection('assignments').add(assignment_data);
+        } else {
+          await db.collection('assignments')
+            .doc(editingId).update(assignment_data);
+        }
+
+        editingId = null;
+
+        form.reset();
+        search_button.click();
+        alert("Assignment saved.");
+
+      } catch (error) {
+        alert("Could not save assignment.");
+        console.error(error);
+      }
+    });
+
+
     const clear_form = document.getElementById('clear-button');
+
+    clear_form.addEventListener('click', function () {
+      editingId = null;
+    });
 
     //searching function
     search_button.addEventListener('click', async function (event) {
 
       try {
 
-        let query = db.collection('assignments');
-        
-        if(assignment_search_name.value !== ""){
+        if (currentUser === null) {
+          return;
+        }
+
+        let query = db.collection('assignments')
+          .where("userId", "==", currentUser.uid);
+
+        if (assignment_search_name.value !== "") {
           query = query.where("title", "==", assignment_search_name.value);
         }
 
-        if (course_search_filter.value !== ""){
+        if (course_search_filter.value !== "") {
           query = query.where("course", "==", course_search_filter.value);
         }
 
-        if (priority_search_filter.value !== ""){
+        if (priority_search_filter.value !== "") {
           query = query.where("priority", "==", priority_search_filter.value);
         }
-        
-        if (status_filter.value !== ""){
+
+        if (status_filter.value !== "") {
           query = query.where("status", "==", status_filter.value);
         }
         const snapshot = await query.get();
+        document.getElementById('summary').textContent =
+          "Assignments shown: " + snapshot.size;
+
+        const list = document.getElementById('assignment-list');
+        list.textContent = "";
 
         snapshot.forEach(doc => {
-          title.textContent = "Assignment: " + doc.data().title;
-          course.textContent = "Course: " + doc.data().course;
-          dueDate.textContent = "Due: " + doc.data().dueDate;
-          priority.textContent = "Priority: " + doc.data().priority;
-          status.textContent = "Status: " + doc.data().status;
-          notes.textContent = "Notes: " + doc.data().notes;
+          const data = doc.data();
+          const assignment = document.createElement('p');
+
+          assignment.textContent =
+            "Assignment: " + data.title +
+            " | Course: " + data.course +
+            " | Due: " + data.dueDate +
+            " | Priority: " + data.priority +
+            " | Status: " + data.status +
+            " | Notes: " + (data.notes || "");
+
+          const edit_button = document.createElement('button');
+          edit_button.type = "button";
+          edit_button.textContent = "Edit";
+
+          edit_button.addEventListener('click', function () {
+            title.value = data.title;
+            course.value = data.course;
+            dueDate.value = data.dueDate;
+            priority.value = data.priority;
+            status.value = data.status;
+            notes.value = data.notes || "";
+
+            editingId = doc.id;
+          });
+
+          assignment.appendChild(edit_button);
+
+          const delete_button = document.createElement('button');
+          delete_button.type = "button";
+          delete_button.textContent = "Delete";
+
+          delete_button.addEventListener('click', async function () {
+            if (!confirm("Delete this assignment?")) {
+              return;
+            }
+
+            try {
+              await db.collection('assignments').doc(doc.id).delete();
+              search_button.click();
+            } catch (error) {
+              alert("Could not delete assignment.");
+              console.error(error);
+            }
+          });
+
+          assignment.appendChild(delete_button);
+
+          list.appendChild(assignment);
         });
+
+        if (snapshot.empty) {
+          list.textContent = "No assignments found.";
+        }
 
       } catch (error) {
 
@@ -214,11 +322,24 @@
       }
 
     });
-    reset_button.addEventListener('click', function(){
-        assignment_search_name.value = "";
-        course_search_filter.value = "";
-        priority_search_filter.value = "";
-        status_filter.value = "";
+    reset_button.addEventListener('click', function () {
+      assignment_search_name.value = "";
+      course_search_filter.value = "";
+      priority_search_filter.value = "";
+      status_filter.value = "";
+
+      search_button.click();
+    });
+
+    const logout_button = document.getElementById('logout');
+
+    logout_button.addEventListener('click', async function () {
+      try {
+        await auth.signOut();
+      } catch (error) {
+        alert("Could not log out.");
+        console.error(error);
+      }
     });
 
   </script>
